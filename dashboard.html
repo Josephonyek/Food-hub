@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Delicious Restaurant</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        /* Additional dashboard styles */
+        .dashboard-container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+        .role-badge {
+            background: #667eea;
+            color: white;
+            padding: 0.3rem 1rem;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            margin-left: 1rem;
+        }
+        .admin-section, .user-section {
+            margin-top: 2rem;
+        }
+        .user-management {
+            margin-top: 2rem;
+            background: white;
+            border-radius: 15px;
+            padding: 1.5rem;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+        .users-table {
+            overflow-x: auto;
+        }
+        .ban-btn {
+            background: #ff6b6b;
+            color: white;
+            border: none;
+            padding: 0.3rem 0.8rem;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-right: 0.5rem;
+        }
+        .delete-btn {
+            background: #dc3545;
+            color: white;
+            border: none;
+            padding: 0.3rem 0.8rem;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        .unban-btn {
+            background: #28a745;
+            color: white;
+            border: none;
+            padding: 0.3rem 0.8rem;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        .status-badge.banned {
+            background: #dc3545;
+            color: white;
+        }
+        .status-badge.active {
+            background: #28a745;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="logo">
+            <span class="logo-icon">🍽️</span>
+            <span class="logo-text">Delicious Restaurant</span>
+        </div>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="dashboard.html">Dashboard</a></li>
+            <li><a href="#" id="logoutBtn">Logout</a></li>
+        </ul>
+        <div class="mobile-menu">☰</div>
+    </nav>
+
+    <div class="dashboard-container" id="dashboardContent">
+        <div id="loadingMessage" style="text-align: center; padding: 3rem;">Loading dashboard...</div>
+    </div>
+
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-bottom">
+                <p>&copy; 2025 Delicious Restaurant. All rights reserved.</p>
+            </div>
+        </div>
+    </footer>
+
+    <script type="module">
+        import { auth, db } from './firebase-config.js';
+        import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+        import { 
+            collection, getDocs, doc, getDoc, updateDoc, deleteDoc, 
+            query, orderBy, addDoc, setDoc, where 
+        } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        let currentUser = null;
+        let userRole = null;
+        let isBanned = false;
+
+        // Logout
+        document.getElementById('logoutBtn').addEventListener('click', async (e) => {
+            e.preventDefault();
+            await signOut(auth);
+            window.location.href = 'index.html';
+        });
+
+        // Check authentication and role
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = 'auth.html';
+                return;
+            }
+
+            currentUser = user;
+            
+            // Get user role and banned status from Firestore
+            const userDoc = await getDoc(doc(db, 'users', user.uid));
+            if (userDoc.exists()) {
+                userRole = userDoc.data().role || 'customer';
+                isBanned = userDoc.data().banned === true;
+            } else {
+                // New user fallback
+                userRole = 'customer';
+                isBanned = false;
+                await setDoc(doc(db, 'users', user.uid), {
+                    name: user.email.split('@')[0],
+                    email: user.email,
+                    role: 'customer',
+                    banned: false,
+                    createdAt: new Date().toISOString()
+                });
+            }
+
+            // Check if banned
+            if (isBanned) {
+                await signOut(auth);
+                alert('Your account has been banned. Contact admin for support.');
+                window.location.href = 'index.html';
+                return;
+            }
+
+            // Render dashboard based on role
+            if (userRole === 'admin') {
+                renderAdminDashboard();
+            } else {
+                renderCustomerGallery();
+            }
+        });
+
+        // -------------------- ADMIN DASHBOARD --------------------
+        async function renderAdminDashboard() {
+            const container = document.getElementById('dashboardContent');
+            container.innerHTML = `
+                <div class="admin-section">
+                    <h1>Admin Dashboard <span class="role-badge">Administrator</span></h1>
+                    
+                    <!-- Orders Section -->
+                    <div class="user-management">
+                        <h2>📋 All Orders</h2>
+                        <div class="orders-table">
+                            <table id="ordersTable">
+                                <thead>
+                                    <tr>
+                                        <th>Order ID</th>
+                                        <th>Customer</th>
+                                        <th>Items</th>
+                                        <th>Total</th>
+                                        <th>Status</th>
+                                        <th>Time</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ordersBody"><tr><td colspan="7">Loading orders...</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- User Management Section -->
+                    <div class="user-management">
+                        <h2>👥 User Management</h2>
+                        <div class="users-table">
+                            <table id="usersTable">
+                                <thead>
+                                    <tr>
+                                        <th>User ID</th>
+                                        <th>Name</th>
+                                        <th>Email</th>
+                                        <th>Role</th>
+                                        <th>Status</th>
+                                        <th>Joined</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="usersBody"><tr><td colspan="7">Loading users...</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            await loadOrders();
+            await loadUsers();
+        }
+
+        async function loadOrders() {
+            const ordersBody = document.getElementById('ordersBody');
+            try {
+                const q = query(collection(db, 'orders'), orderBy('timestamp', 'desc'));
+                const querySnapshot = await getDocs(q);
+                
+                if (querySnapshot.empty) {
+                    ordersBody.innerHTML = '<tr><td colspan="7">No orders yet</td></tr>';
+                    return;
+                }
+                
+                ordersBody.innerHTML = '';
+                querySnapshot.forEach((doc) => {
+                    const order = { id: doc.id, ...doc.data() };
+                    const row = document.createElement('tr');
+                    const itemsList = order.items ? order.items.map(item => `${item.name} x${item.quantity}`).join(', ') : 'N/A';
+                    const date = order.timestamp ? new Date(order.timestamp).toLocaleString() : 'Unknown';
+                    
+                    row.innerHTML = `
+                        <td>${order.id.slice(0, 8)}</td>
+                        <td>${order.userEmail || 'Unknown'}</td>
+                        <td>${itemsList}</td>
+                        <td>$${(order.total || 0).toFixed(2)}</td>
+                        <td>
+                            <select class="status-badge status-${order.status || 'pending'}" onchange="updateOrderStatus('${order.id}', this.value)">
+                                <option value="pending" ${order.status === 'pending' ? 'selected' : ''}>Pending</option>
+                                <option value="preparing" ${order.status === 'preparing' ? 'selected' : ''}>Preparing</option>
+                                <option value="completed" ${order.status === 'completed' ? 'selected' : ''}>Completed</option>
+                            </select>
+                        </td>
+                        <td>${date}</td>
+                        <td><button class="delete-btn" onclick="deleteOrder('${order.id}')">Delete</button></td>
+                    `;
+                    ordersBody.appendChild(row);
+                });
+            } catch (error) {
+                ordersBody.innerHTML = `<tr><td colspan="7">Error loading orders: ${error.message}</td></tr>`;
+            }
+        }
+
+        async function loadUsers() {
+            const usersBody = document.getElementById('usersBody');
+            try {
+                const querySnapshot = await getDocs(collection(db, 'users'));
+                if (querySnapshot.empty) {
+                    usersBody.innerHTML = '<tr><td colspan="7">No users found</td></tr>';
+                    return;
+                }
+                
+                usersBody.innerHTML = '';
+                for (const userDoc of querySnapshot.docs) {
+                    const user = { id: userDoc.id, ...userDoc.data() };
+                    const isBanned = user.banned === true;
+                    const status = isBanned ? 'Banned' : 'Active';
+                    const statusClass = isBanned ? 'banned' : 'active';
+                    
+                    const row = document.createElement('tr');
+                    row.innerHTML = `
+                        <td>${user.id.slice(0, 8)}</td>
+                        <td>${user.name || 'N/A'}</td>
+                        <td>${user.email}</td>
+                        <td>${user.role || 'customer'}</td>
+                        <td><span class="status-badge ${statusClass}">${status}</span></td>
+                        <td>${user.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'Unknown'}</td>
+                        <td>
+                            ${!isBanned ? `<button class="ban-btn" onclick="banUser('${user.id}')">Ban</button>` : `<button class="unban-btn" onclick="unbanUser('${user.id}')">Unban</button>`}
+                            <button class="delete-btn" onclick="deleteUserAccount('${user.id}')">Delete</button>
+                        </td>
+                    `;
+                    usersBody.appendChild(row);
+                }
+            } catch (error) {
+                usersBody.innerHTML = `<tr><td colspan="7">Error loading users: ${error.message}</td></tr>`;
+            }
+        }
+
+        // Global functions for admin actions
+        window.updateOrderStatus = async (orderId, newStatus) => {
+            try {
+                await updateDoc(doc(db, 'orders', orderId), { status: newStatus });
+                alert('Order status updated');
+                loadOrders(); // refresh
+            } catch (error) {
+                alert('Error: ' + error.message);
+            }
+        };
+
+        window.deleteOrder = async (orderId) => {
+            if (confirm('Delete this order?')) {
+                try {
+                    await deleteDoc(doc(db, 'orders', orderId));
+                    alert('Order deleted');
+                    loadOrders();
+                } catch (error) {
+                    alert('Error: ' + error.message);
+                }
+            }
+        };
+
+        window.banUser = async (userId) => {
+            if (confirm('Ban this user? They will not be able to log in.')) {
+                try {
+                    await updateDoc(doc(db, 'users', userId), { banned: true });
+                    alert('User banned');
+                    loadUsers();
+                } catch (error) {
+                    alert('Error: ' + error.message);
+                }
+            }
+        };
+
+        window.unbanUser = async (userId) => {
+            if (confirm('Unban this user?')) {
+                try {
+                    await updateDoc(doc(db, 'users', userId), { banned: false });
+                    alert('User unbanned');
+                    loadUsers();
+                } catch (error) {
+                    alert('Error: ' + error.message);
+                }
+            }
+        };
+
+        window.deleteUserAccount = async (userId) => {
+            if (confirm('WARNING: This will delete the user account AND all their orders. Cannot be undone. Continue?')) {
+                try {
+                    // Delete user's orders first
+                    const ordersQuery = query(collection(db, 'orders'), where('userId', '==', userId));
+                    const ordersSnapshot = await getDocs(ordersQuery);
+                    const deletePromises = ordersSnapshot.docs.map(d => deleteDoc(doc(db, 'orders', d.id)));
+                    await Promise.all(deletePromises);
+                    
+                    // Delete user document
+                    await deleteDoc(doc(db, 'users', userId));
+                    
+                    // Note: Cannot delete Firebase Auth user from client side for security reasons.
+                    // Admin can delete from Firebase Console or you can implement a Cloud Function.
+                    alert('User data deleted from Firestore. To fully delete the authentication account, please remove from Firebase Console.');
+                    loadUsers();
+                } catch (error) {
+                    alert('Error: ' + error.message);
+                }
+            }
+        };
+
+        // -------------------- CUSTOMER GALLERY --------------------
+        function renderCustomerGallery() {
+            const container = document.getElementById('dashboardContent');
+            container.innerHTML = `
+                <div class="user-section">
+                    <h1>Welcome, ${currentUser.email} <span class="role-badge">Customer</span></h1>
+                    <div class="gallery-container">
+                        <h2>Our Menu</h2>
+                        <div class="menu-grid" id="menuGrid">Loading delicious food...</div>
+                    </div>
+                </div>
+                <button class="open-cart-btn" onclick="toggleCart()">🛒</button>
+                <div class="cart-sidebar" id="cartSidebar">
+                    <div class="cart-header">
+                        <h3>Your Cart</h3>
+                        <button class="close-cart" onclick="toggleCart()">✕</button>
+                    </div>
+                    <div id="cartItems"></div>
+                    <div class="cart-total" id="cartTotal"></div>
+                    <button class="btn btn-primary" onclick="placeOrder()" style="width:100%; margin-top:1rem;">Place Order</button>
+                </div>
+            `;
+
+            // Load menu after rendering
+            loadCustomerMenu();
+        }
+
+        let cart = [];
+
+        async function loadCustomerMenu() {
+            const menuGrid = document.getElementById('menuGrid');
+            if (!menuGrid) return;
+            try {
+                const querySnapshot = await getDocs(collection(db, 'menu'));
+                if (querySnapshot.empty) {
+                    menuGrid.innerHTML = '<p>No menu items yet. Please check back later.</p>';
+                    return;
+                }
+                menuGrid.innerHTML = '';
+                querySnapshot.forEach((doc) => {
+                    const item = { id: doc.id, ...doc.data() };
+                    displayMenuItem(item);
+                });
+            } catch (error) {
+                menuGrid.innerHTML = '<p>Error loading menu. Refresh page.</p>';
+            }
+        }
+
+        function displayMenuItem(item) {
+            const menuGrid = document.getElementById('menuGrid');
+            const card = document.createElement('div');
+            card.className = 'menu-card';
+            card.innerHTML = `
+                <div class="menu-image">${item.imageUrl || '🍽️'}</div>
+                <div class="menu-info">
+                    <h3>${item.name}</h3>
+                    <p>${item.description || 'Delicious dish'}</p>
+                    <div class="price">$${item.price}</div>
+                    <div class="quantity-selector">
+                        <button onclick="updateQty('${item.id}', -1)">-</button>
+                        <span id="qty-${item.id}">0</span>
+                        <button onclick="updateQty('${item.id}', 1)">+</button>
+                        <button class="btn btn-primary" onclick="addToCart('${item.id}', '${item.name}', ${item.price})">Add</button>
+                    </div>
+                </div>
+            `;
+            menuGrid.appendChild(card);
+        }
+
+        window.updateQty = (id, change) => {
+            const qtySpan = document.getElementById(`qty-${id}`);
+            let current = parseInt(qtySpan.textContent);
+            current = Math.max(0, current + change);
+            qtySpan.textContent = current;
+        };
+
+        window.addToCart = (id, name, price) => {
+            const qtySpan = document.getElementById(`qty-${id}`);
+            const quantity = parseInt(qtySpan.textContent);
+            if (quantity > 0) {
+                const existing = cart.find(item => item.id === id);
+                if (existing) existing.quantity += quantity;
+                else cart.push({ id, name, price, quantity });
+                qtySpan.textContent = '0';
+                updateCartDisplay();
+            } else {
+                alert('Select quantity first');
+            }
+        };
+
+        function updateCartDisplay() {
+            const cartDiv = document.getElementById('cartItems');
+            const totalDiv = document.getElementById('cartTotal');
+            if (!cartDiv) return;
+            if (cart.length === 0) {
+                cartDiv.innerHTML = '<p>Cart empty</p>';
+                totalDiv.innerHTML = 'Total: $0';
+                return;
+            }
+            let total = 0;
+            cartDiv.innerHTML = cart.map(item => {
+                total += item.price * item.quantity;
+                return `<div class="cart-item"><span>${item.name} x${item.quantity}</span><span>$${(item.price * item.quantity).toFixed(2)}</span></div>`;
+            }).join('');
+            totalDiv.innerHTML = `Total: $${total.toFixed(2)}`;
+        }
+
+        window.placeOrder = async () => {
+            if (cart.length === 0) {
+                alert('Cart is empty');
+                return;
+            }
+            const total = cart.reduce((sum, i) => sum + (i.price * i.quantity), 0);
+            const order = {
+                userId: currentUser.uid,
+                userEmail: currentUser.email,
+                items: cart,
+                total: total,
+                status: 'pending',
+                timestamp: new Date().toISOString()
+            };
+            try {
+                await addDoc(collection(db, 'orders'), order);
+                alert('Order placed!');
+                cart = [];
+                updateCartDisplay();
+                toggleCart();
+            } catch (error) {
+                alert('Error: ' + error.message);
+            }
+        };
+
+        window.toggleCart = () => {
+            const sidebar = document.getElementById('cartSidebar');
+            if (sidebar) sidebar.classList.toggle('open');
+        };
+    </script>
+</body>
+</html>
